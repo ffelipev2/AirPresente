@@ -315,7 +315,8 @@ class Capture(QObject):
     def _decode(self, decoder, kind, parser, payload):
         if kind == KEYBOARD and len(payload) >= C.sizeof(api.RawKeyboard):
             key = api.RawKeyboard.from_buffer_copy(payload)
-            self._queue(decoder.keyboard(key.scan, key.flags, key.vk))
+            if key.extra != api.PRESENTER_INPUT_TAG:
+                self._queue(decoder.keyboard(key.scan, key.flags, key.vk))
         elif kind == MOUSE and len(payload) >= C.sizeof(api.RawMouse):
             mouse = api.RawMouse.from_buffer_copy(payload)
             buttons = mouse.state.buttons

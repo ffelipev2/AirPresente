@@ -5,6 +5,8 @@ import tempfile
 from dataclasses import dataclass, field
 
 from .identification import RemoteIdentity
+from .effect_settings import EffectSettings
+from .gestures import GESTURES
 
 
 ACTIONS = {
@@ -22,6 +24,7 @@ ACTIONS = {
     "drawing": "Modo dibujo",
     "freeze": "Congelar / reanudar pantalla",
     "timer": "Iniciar / pausar temporizador",
+    "timer_reset": "Reiniciar temporizador",
     "undo": "Deshacer anotación",
     "redo": "Rehacer anotación",
 }
@@ -33,26 +36,50 @@ BASE_PROFILES = ("PowerPoint", "Docencia y programación", "Navegación web",
 class Profile:
     name: str
     bindings: dict[tuple[str, str, str], str] = field(default_factory=dict)
+    extra_bindings: dict[tuple[str, str, str, str], str] = field(default_factory=dict)
+    navigation: str = "slides"
 
-    def bind(self, action, signature):
+    def bind(self, action, signature, gesture="single"):
         if action not in ACTIONS:
             raise ValueError("Función desconocida.")
+        if gesture not in GESTURES:
+            raise ValueError("Gesto desconocido.")
         device, kind, code = signature
         if not device or kind not in {"key", "mouse", "hid"} or not code:
             raise ValueError("Evento incompatible con el aprendizaje.")
         # A function can have one button per interface and can coexist across transports.
-        self.bindings = {
-            key: value for key, value in self.bindings.items()
-            if key[0] != device or value != action
-        }
-        self.bindings[signature] = action
+        if gesture == "single":
+            self.bindings = {key: value for key, value in self.bindings.items()
+                             if key[0] != device or value != action}
+            self.bindings[signature] = action
+        else:
+            self.extra_bindings = {key: value for key, value in self.extra_bindings.items()
+                                   if key[0] != device or key[3] != gesture or value != action}
+            self.extra_bindings[(*signature, gesture)] = action
+
+    def actions_for(self, signature):
+        actions = {}
+        if signature in self.bindings:
+            actions["single"] = self.bindings[signature]
+        for gesture in ("double", "hold"):
+            value = self.extra_bindings.get((*signature, gesture))
+            if value is not None:
+                actions[gesture] = value
+        return actions
+
+    def entries(self):
+        for key, action in sorted(self.bindings.items()):
+            yield key, "single", action
+        for key, action in sorted(self.extra_bindings.items()):
+            yield key[:3], key[3], action
 
     def as_json(self):
         return {
             "name": self.name,
+            "navigation": self.navigation,
             "bindings": [
-                {"device": device, "kind": kind, "code": code, "action": action}
-                for (device, kind, code), action in sorted(self.bindings.items())
+                {"device": device, "kind": kind, "code": code, "action": action, "gesture": gesture}
+                for (device, kind, code), gesture, action in self.entries()
             ],
         }
 
@@ -61,21 +88,26 @@ class Profile:
         name = data["name"]
         if not isinstance(name, str) or not name.strip() or len(name) > 80:
             raise ValueError("Nombre de perfil inválido.")
-        profile = cls(name)
+        default_navigation = "browser" if name == "Navegación web" else "slides"
+        navigation = data.get("navigation", default_navigation)
+        if navigation not in {"slides", "browser"}:
+            raise ValueError("Navegación de perfil inválida.")
+        profile = cls(name, navigation=navigation)
         for binding in data["bindings"]:
             signature = tuple(binding[key] for key in ("device", "kind", "code"))
             if not all(isinstance(value, str) for value in signature):
                 raise ValueError("Firma de botón inválida.")
-            profile.bind(binding["action"], signature)
+            profile.bind(binding["action"], signature, binding.get("gesture", "single"))
         return profile
 
 
 class ProfileStore:
     def __init__(self, path):
         self.path = Path(path)
-        self.profiles = {name: Profile(name) for name in BASE_PROFILES}
+        self.profiles = {name: self.template(name) for name in BASE_PROFILES}
         self.active = "Presentación general"
         self.remotes = {}
+        self.effects = EffectSettings()
         self.error = ""
         try:
             self.load()
@@ -85,6 +117,10 @@ class ProfileStore:
     @property
     def current(self):
         return self.profiles[self.active]
+
+    @staticmethod
+    def template(name):
+        return Profile(name, navigation="browser" if name == "Navegación web" else "slides")
 
     def load(self):
         try:
@@ -99,34 +135,43 @@ class ProfileStore:
             if profile.name in profiles:
                 raise ValueError("Nombre de perfil duplicado.")
             profiles[profile.name] = profile
-        for name in BASE_PROFILES:
-            profiles.setdefault(name, Profile(name))
+        if not data.get("custom_profiles", False):
+            for name in BASE_PROFILES:
+                profiles.setdefault(name, self.template(name))
         if data["active"] not in profiles:
             raise ValueError("Perfil activo inválido.")
         remotes = {}
         for remote_data in data.get("remotes", []):
             remote = RemoteIdentity.from_json(remote_data)
             remotes[remote.transport, remote.group] = remote
+        effects = EffectSettings.from_json(data.get("effects", {}))
         self.profiles, self.active = profiles, data["active"]
         self.remotes = remotes
+        self.effects = effects
 
     def save(self):
         if self.error:
             raise OSError(self.error)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        data = {"version": 1, "active": self.active,
+        data = {"version": 1, "active": self.active, "custom_profiles": True,
                 "profiles": [profile.as_json() for profile in self.profiles.values()],
-                "remotes": [remote.as_json() for remote in self.remotes.values()]}
-        temporary = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                mode="w", encoding="utf-8", newline="\n", delete=False,
-                dir=self.path.parent, suffix=".tmp"
-            ) as file:
-                temporary = Path(file.name)
-                json.dump(data, file, ensure_ascii=False, indent=2)
-                file.write("\n")
-            os.replace(temporary, self.path)
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
+                "remotes": [remote.as_json() for remote in self.remotes.values()],
+                "effects": self.effects.as_json()}
+        write_json(self.path, data)
+
+
+def write_json(path, data):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", newline="\n", delete=False,
+            dir=path.parent, suffix=".tmp"
+        ) as file:
+            temporary = Path(file.name)
+            json.dump(data, file, ensure_ascii=False, indent=2)
+            file.write("\n")
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)

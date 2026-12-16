@@ -18,7 +18,15 @@
 
 El modo HID directo abre en lectura las colecciones HID genéricas seleccionadas y recibe informes vía `ReadFile` asíncrono. Raw Input sigue atendiendo las interfaces de teclado y ratón seleccionadas. La vía directa puede fallar si el sistema reserva una colección, el controlador no concede acceso o la colección carece de informes de entrada. Algunos botones pueden llegar como comandos que Windows entrega sin identidad física, estar reservados al sistema o ser gestionados dentro del control. Por privacidad se omiten los comandos sin una interfaz atribuible. [Lectura de colecciones HID](https://learn.microsoft.com/windows-hardware/drivers/hid/opening-hid-collections) · [Interpretación de informes](https://learn.microsoft.com/windows-hardware/drivers/hid/interpreting-hid-reports) · [WM_APPCOMMAND](https://learn.microsoft.com/windows/win32/inputdev/wm-appcommand)
 
-El monitor es observacional. No suprime eventos, no inyecta teclas y deja que Windows maneje el control con normalidad. Raw Input admite cambiar la entrega de ciertos mensajes heredados dentro de una aplicación, pero no ofrece bloqueo selectivo del dispositivo para las demás aplicaciones. Las duplicaciones entre colecciones independientes se muestran durante el diagnóstico, dado que aún no se conoce cómo reporta cada botón del G20S. El aprendizaje usa una pulsación inicial y un botón por función e interfaz. Las acciones, dobles pulsaciones y pulsaciones largas se implementarán junto al despacho de acciones. [Flags de RAWINPUTDEVICE](https://learn.microsoft.com/windows/win32/api/winuser/ns-winuser-rawinputdevice)
+El diagnóstico muestra todas las transiciones capturadas. **Activar acciones del mando** habilita el despacho de las asignaciones fuera del aprendizaje. Hay tres gestos: pulsación simple, doble dentro de 320 ms a partir de la primera liberación y prolongada tras 600 ms. El gesto doble o prolongado consume la pulsación simple asociada. Si el firmware omite la liberación, algunos botones solo sirven para pulsación simple.
+
+Las teclas físicas siguen llegando a la aplicación en primer plano. Raw Input no ofrece supresión selectiva del dispositivo en las demás aplicaciones. La navegación reconoce códigos que ya corresponden a la dirección solicitada en el perfil de diapositivas y evita repetirlos. Con otras teclas originales, el programa de destino puede recibir ambas entradas. Windows puede impedir que un proceso normal envíe teclas a aplicaciones elevadas. [Flags de RAWINPUTDEVICE](https://learn.microsoft.com/windows/win32/api/winuser/ns-winuser-rawinputdevice) · [SendInput](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-sendinput)
+
+## Superposiciones
+
+- Una ventana Qt por pantalla sigue sus coordenadas lógicas y la escala de cada monitor. Las ventanas muestran contenido sin tomar el foco y permiten que los clics sigan llegando a la aplicación debajo. Las muestras de lupa usan coordenadas físicas. [DPI en Qt](https://doc.qt.io/qt-6/overviews/qtdoc-highdpi.html)
+- La lupa muestrea una región pequeña con GDI. Windows 10 versión 2004 en adelante y Windows 11 pueden excluir las superposiciones de la captura para evitar el efecto de espejo. Si la exclusión no está disponible, la lupa amplía una instantánea que se renueva al activar el modo. La pantalla congelada conserva una muestra en memoria por monitor. El contenido protegido y algunas ventanas especiales pueden aparecer negros o quedar fuera de la muestra. [Exclusión de ventanas de captura](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity) · [BitBlt](https://learn.microsoft.com/windows/win32/api/wingdi/nf-wingdi-bitblt)
+- Las anotaciones viven en la superposición. Al ocultar los efectos con Escape, el escritorio vuelve a verse en vivo. Para volver a mostrar trazos previos, activa **Dibujo**. **Borrar anotaciones** vacía el historial local.
 
 ## Módulos
 
@@ -31,5 +39,5 @@ El monitor es observacional. No suprime eventos, no inyecta teclas y deja que Wi
 | `presenter/identification.py` y `wizard.py` | Comparación de inventarios, identidad persistente y flujo guiado de USB y Bluetooth. |
 | `presenter/profiles.py` | Asignación y persistencia JSON mediante sustitución atómica del archivo. |
 | `presenter/window.py` y `views.py` | Ventana, bandeja, esquema del control, monitor y prueba local. |
-
-La interfaz usa la escala por pantalla de Qt 6. La evaluación de superposiciones en monitores mixtos corresponde a las fases de efectos visuales. [Qt y pantallas de alta resolución](https://doc.qt.io/qtforpython-6.12/overviews/qtdoc-highdpi.html)
+| `presenter/overlay.py`, `effect_settings.py` y `presentation_view.py` | Ventanas por pantalla, efectos, dibujo, temporizador y vista previa. |
+| `presenter/gestures.py` y `win_desktop.py` | Resolución de gestos, navegación Windows, captura y arranque opcional. |

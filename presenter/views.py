@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
 )
 
 from .profiles import ACTIONS
+from .gestures import GESTURES
 
 
 THEME = """
@@ -20,7 +21,7 @@ QLabel#status { color: #bac8ff; background: #202a4c; padding: 8px 10px; border-r
 QLabel#section { font-size: 13pt; font-weight: 650; }
 QFrame#card { background: #171c2c; border: 1px solid #2f3851; border-radius: 10px; }
 QFrame#card QLabel { background: transparent; }
-QPushButton, QComboBox {
+QPushButton, QComboBox, QSpinBox, QListWidget {
     background: #20263a; border: 1px solid #38425f; border-radius: 6px;
     min-height: 24px; padding: 5px 10px;
 }
@@ -160,9 +161,14 @@ class DiagnosticView(Page):
         self.function.setAccessibleName("Función para aprender")
         for key, title in ACTIONS.items():
             self.function.addItem(title, key)
+        self.gesture = QComboBox()
+        self.gesture.setAccessibleName("Gesto para aprender")
+        for key, title in GESTURES.items():
+            self.gesture.addItem(title, key)
         self.learn = button("Aprender botón")
         self.clear = button("Limpiar eventos")
         learning.addWidget(self.function, 1)
+        learning.addWidget(self.gesture)
         learning.addWidget(self.learn)
         learning.addWidget(self.clear)
         self.layout.addLayout(learning)

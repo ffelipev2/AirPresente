@@ -18,6 +18,7 @@ def main():
 
     parser = argparse.ArgumentParser(description="G20 Interactive Presenter")
     parser.add_argument("--smoke-test", action="store_true", help="Comprobar arranque e inventario Win32.")
+    parser.add_argument("--tray", action="store_true", help="Iniciar en la bandeja del sistema.")
     args = parser.parse_args()
     app = QApplication([sys.argv[0]])
     app.setApplicationName("G20 Interactive Presenter")
@@ -28,10 +29,11 @@ def main():
     source = Capture()
     window = MainWindow(app, ProfileStore(data / "profiles.json"), source)
     app.aboutToQuit.connect(source.close)
+    app.aboutToQuit.connect(window.save_settings)
     if args.smoke_test:
         source.inventory.connect(lambda devices: app.exit(0))
         QTimer.singleShot(8000, lambda: app.exit(2))
-    else:
+    elif not args.tray or not window.tray.isVisible():
         window.show()
     source.start()
     return app.exec()

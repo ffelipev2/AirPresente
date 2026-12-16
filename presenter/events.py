@@ -37,6 +37,7 @@ class Event:
     state: str
     detail: str = ""
     received: float = field(default_factory=monotonic, compare=False)
+    virtual_key: int | None = None
 
     @property
     def can_learn(self):
@@ -61,14 +62,14 @@ class EventDecoder:
         self.last_report_time = float("-inf")
         self.last_reports = {}
 
-    def edge(self, held, kind, code, released, detail):
+    def edge(self, held, kind, code, released, detail, virtual_key=None):
         if released:
             held.discard(code)
             state = "release"
         else:
             state = "repeat" if code in held else "press"
             held.add(code)
-        return Event(self.device, kind, code, state, detail)
+        return Event(self.device, kind, code, state, detail, virtual_key=virtual_key)
 
     def keyboard(self, scan, flags, vk):
         if vk == 0xFF or scan == 0xFF:
@@ -78,7 +79,7 @@ class EventDecoder:
             code = f"SC:{extended:02X}:{scan:04X}"
         else:
             code = f"VK:{extended:02X}:{vk:04X}"
-        return self.edge(self.keys, "key", code, bool(flags & 1), f"VK 0x{vk:02X}")
+        return self.edge(self.keys, "key", code, bool(flags & 1), f"VK 0x{vk:02X}", vk)
 
     def mouse(self, flags, wheel, dx, dy, movement_flags):
         for index, label in enumerate(self.MOUSE_BUTTONS):

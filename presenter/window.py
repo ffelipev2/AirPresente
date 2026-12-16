@@ -1,16 +1,23 @@
+from copy import deepcopy
+import json
+from pathlib import Path
 from time import monotonic
 
 from PySide6.QtCore import QTime, QTimer, Qt, Slot
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
-    QButtonGroup, QDialog, QFrame, QHBoxLayout, QMainWindow, QMenu, QMessageBox,
-    QStackedWidget, QSystemTrayIcon, QTableWidgetItem, QTreeWidgetItem,
-    QVBoxLayout, QWidget, QComboBox,
+    QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout,
+    QInputDialog, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
+    QStackedWidget, QSystemTrayIcon, QTableWidgetItem, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
+from .gestures import GESTURES, GestureRouter
 from .identification import RemoteIdentity, RemoteInterface, TRANSPORTS, group_id, hex_id
-from .profiles import ACTIONS
+from .overlay import Effects
+from .presentation_view import PresentationView
+from .profiles import ACTIONS, Profile, write_json
 from .views import DiagnosticView, LocalTest, Page, RemoteView, app_icon, button, label, panel
+from .win_desktop import navigate, set_startup, startup_enabled
 from .wizard import IdentificationWizard
 
 
@@ -35,7 +42,18 @@ class MainWindow(QMainWindow):
         self.active_devices = frozenset()
         self.failures = ()
         self.learning = None
+        self.actions_enabled = False
+        self.recent_actions = {}
+        self.settings_dirty = False
         self.exiting = False
+        self.effects = Effects(app, store.effects, self)
+        self.effects.escape_pressed.connect(self.emergency_stop)
+        self.effects.error.connect(self.on_error)
+        self.router = GestureRouter(self.run_action)
+        self.gesture_timer = QTimer(self, interval=25)
+        self.gesture_timer.timeout.connect(self.advance_gestures)
+        self.settings_timer = QTimer(self, singleShot=True, interval=400)
+        self.settings_timer.timeout.connect(self.save_settings)
         self.setWindowTitle("G20 Interactive Presenter")
         self.setWindowIcon(app_icon())
         self.setMinimumSize(735, 510)
@@ -96,6 +114,9 @@ class MainWindow(QMainWindow):
         diagnose = button("Abrir diagnóstico", "primary")
         diagnose.clicked.connect(lambda: self.show_page(3))
         content.addWidget(diagnose, alignment=Qt.AlignmentFlag.AlignLeft)
+        preview = button("Probar efectos")
+        preview.clicked.connect(lambda: self.show_page(2))
+        content.addWidget(preview, alignment=Qt.AlignmentFlag.AlignLeft)
         home.layout.addWidget(card)
         card, content = panel()
         content.addWidget(label("Prueba local de entrada", "section"))
@@ -119,9 +140,9 @@ class MainWindow(QMainWindow):
         self.remote = RemoteView(self.set_remote_function)
         self.remote.learn.clicked.connect(self.open_learning)
         self.remote.function.currentIndexChanged.connect(self.update_profile)
-        modes = Page("Modos interactivos", "Disponibles en las siguientes fases del proyecto.")
-        modes.layout.addWidget(label("Normal · Spotlight · Lupa · Láser · Dibujo · Congelar pantalla · Temporizador"))
-        modes.layout.addStretch()
+        modes = PresentationView(self.effects, self.change_effect_setting)
+        self.presentation = modes
+        modes.enable_actions.toggled.connect(self.set_actions_enabled)
         profiles = Page("Perfiles", "Elige el perfil donde se guardarán los botones aprendidos.")
         self.profile_combo = QComboBox()
         self.profile_combo.setAccessibleName("Perfil activo")
@@ -129,13 +150,39 @@ class MainWindow(QMainWindow):
         self.profile_combo.setCurrentText(self.store.active)
         self.profile_combo.currentTextChanged.connect(self.select_profile)
         profiles.layout.addWidget(self.profile_combo)
-        self.bindings = label("")
-        self.bindings.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        profile_tools = QHBoxLayout()
+        for title, callback in (("Nuevo", self.new_profile), ("Renombrar", self.rename_profile),
+                                ("Duplicar", self.duplicate_profile), ("Importar", self.import_profile),
+                                ("Exportar", self.export_profile)):
+            item = button(title)
+            item.clicked.connect(callback)
+            profile_tools.addWidget(item)
+        profiles.layout.addLayout(profile_tools)
+        self.navigation_style = QComboBox()
+        self.navigation_style.setAccessibleName("Tipo de navegación del perfil")
+        self.navigation_style.addItem("Navegar con Re Pág / Av Pág", "slides")
+        self.navigation_style.addItem("Navegar por el historial del navegador", "browser")
+        self.navigation_style.currentIndexChanged.connect(self.change_navigation)
+        profiles.layout.addWidget(self.navigation_style)
+        self.bindings = QListWidget()
+        self.bindings.setAccessibleName("Asignaciones guardadas")
+        self.bindings.setMinimumHeight(140)
         profiles.layout.addWidget(self.bindings)
+        remove = button("Quitar asignación")
+        remove.clicked.connect(self.remove_binding)
+        profiles.layout.addWidget(remove, alignment=Qt.AlignmentFlag.AlignLeft)
         profiles.layout.addStretch()
-        settings = Page("Ajustes generales", "El monitor solo se inicia por solicitud.")
-        settings.layout.addWidget(label("Escape detiene el monitor mientras la aplicación tiene el foco. "
-                                         "También puedes detenerlo desde el icono de la bandeja."))
+        settings = Page("Ajustes generales", "Inicio, bandeja y detención de emergencia.")
+        settings.layout.addWidget(label("Escape oculta los efectos activos y detiene la captura. "
+                                         "También puedes detener el monitor desde el icono de la bandeja."))
+        self.startup = QCheckBox("Iniciar AirPresente en la bandeja al entrar en Windows")
+        try:
+            self.startup.setChecked(startup_enabled())
+        except OSError as error:
+            self.startup.setEnabled(False)
+            self.startup.setToolTip(str(error))
+        self.startup.toggled.connect(self.change_startup)
+        settings.layout.addWidget(self.startup)
         settings.layout.addWidget(label(f"Configuración local\n{self.store.path}"))
         if self.store.error:
             settings.layout.addWidget(label(self.store.error, "status"))
@@ -169,6 +216,7 @@ class MainWindow(QMainWindow):
 
     def exit(self):
         self.exiting = True
+        self.effects.stop()
         self.tray.hide()
         self.app.quit()
 
@@ -193,6 +241,7 @@ class MainWindow(QMainWindow):
         self.available = available
         if not available:
             self.monitoring = False
+            self.set_actions_enabled(False)
             self.cancel_learning("Monitor detenido.")
         self._update_status()
 
@@ -251,6 +300,7 @@ class MainWindow(QMainWindow):
 
     def identify_remote(self):
         previous = self.monitoring
+        previous_actions = self.actions_enabled
         if previous:
             self.emergency_stop()
         wizard = IdentificationWizard(self.source, self)
@@ -260,6 +310,7 @@ class MainWindow(QMainWindow):
         if not accepted:
             if previous and self.available:
                 self.monitoring = True
+                self.set_actions_enabled(previous_actions)
                 self.reconfigure()
             return
         try:
@@ -268,6 +319,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "No se pudo guardar el control", str(exc))
             if previous and self.available:
                 self.monitoring = True
+                self.set_actions_enabled(previous_actions)
                 self.reconfigure()
             return
         self.diagnostic.log.setRowCount(0)
@@ -336,11 +388,14 @@ class MainWindow(QMainWindow):
 
     def toggle_capture(self):
         self.monitoring = not self.monitoring
+        if not self.monitoring:
+            self.set_actions_enabled(False)
         self.reconfigure()
 
     def reconfigure(self):
         self.epoch += 1
         self.cancel_learning()
+        self.reset_gestures()
         self.active_devices = frozenset()
         self.failures = ()
         ids = self.selected if self.monitoring else ()
@@ -348,6 +403,8 @@ class MainWindow(QMainWindow):
         self._update_status()
 
     def emergency_stop(self):
+        self.effects.stop()
+        self.set_actions_enabled(False)
         if self.monitoring:
             self.monitoring = False
             self.reconfigure()
@@ -356,7 +413,11 @@ class MainWindow(QMainWindow):
     @Slot(int, object, object)
     def on_status(self, epoch, active, failures):
         if epoch == self.epoch:
+            if self.active_devices - active:
+                self.reset_gestures()
             self.active_devices, self.failures = active, failures
+            if not active:
+                self.reset_gestures()
             if not active and self.learning is not None:
                 self.cancel_learning("No hay una interfaz activa para aprender.")
             self._update_status()
@@ -408,8 +469,10 @@ class MainWindow(QMainWindow):
             return
         if not self.active_devices:
             return
+        self.reset_gestures()
         action = self.diagnostic.function.currentData()
-        self.learning = (action, self.store.active, monotonic())
+        gesture = self.diagnostic.gesture.currentData()
+        self.learning = (action, gesture, self.store.active, monotonic())
         self.timeout.start(15000)
         self.diagnostic.learn.setText("Cancelar")
         self.diagnostic.learning_status.setText(f"Pulsa el botón para «{ACTIONS[action]}» en el control.")
@@ -451,26 +514,36 @@ class MainWindow(QMainWindow):
         if dropped:
             self.statusBar().showMessage(f"{dropped} eventos omitidos por carga del monitor.", 5000)
         if self.learning is not None:
-            action, profile, started = self.learning
+            action, gesture, profile, started = self.learning
             for event in events:
                 if event.can_learn and event.received >= started and event.device in self.active_devices:
-                    self.save_binding(action, profile, event)
+                    self.save_binding(action, profile, event, gesture)
                     break
+        elif self.actions_enabled:
+            for event in events:
+                if event.device in self.active_devices:
+                    self.router.feed(event, self.store.current.actions_for(event.signature))
+            if self.router.pending and not self.gesture_timer.isActive():
+                self.gesture_timer.start()
 
-    def save_binding(self, action, profile, event):
+    def save_binding(self, action, profile, event, gesture="single"):
         target = self.store.profiles[profile]
-        old = target.bindings.copy()
-        target.bind(action, event.signature)
+        old = target.bindings.copy(), target.extra_bindings.copy()
+        target.bind(action, event.signature, gesture)
         try:
             self.store.save()
         except OSError as exc:
-            target.bindings = old
+            target.bindings, target.extra_bindings = old
             self.cancel_learning(f"No se pudo guardar la asignación. {exc}")
         else:
             self.cancel_learning(f"Guardado en «{profile}» · {event.device[:8]} · {event.code}")
             self.update_profile()
 
     def select_profile(self, name):
+        if name not in self.store.profiles:
+            return
+        self.cancel_learning()
+        self.reset_gestures()
         old = self.store.active
         self.store.active = name
         try:
@@ -487,9 +560,199 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "bindings"):
             return
         profile = self.store.current
-        lines = [f"{ACTIONS[action]} · {key[0][:8]} · {key[2]}"
-                 for key, action in profile.bindings.items()]
-        self.bindings.setText("\n".join(lines) or "Aún no hay botones aprendidos en este perfil.")
+        self.navigation_style.blockSignals(True)
+        self.navigation_style.setCurrentIndex(self.navigation_style.findData(profile.navigation))
+        self.navigation_style.blockSignals(False)
+        self.bindings.clear()
+        entries = list(profile.entries())
+        for key, gesture, action in entries:
+            item = QListWidgetItem(f"{ACTIONS[action]} · {GESTURES[gesture]} · {key[0][:8]} · {key[2]}")
+            item.setData(ID_ROLE, (key, gesture))
+            self.bindings.addItem(item)
         action = self.remote.function.currentData()
-        count = list(profile.bindings.values()).count(action)
+        count = sum(bound == action for _, _, bound in entries)
         self.remote.active.setText(f"{profile.name} · {count} botones aprendidos para esta función.")
+
+    def change_effect_setting(self, name, value):
+        setattr(self.store.effects, name, value)
+        self.settings_dirty = True
+        self.settings_timer.start()
+        self.effects.refresh_visibility()
+
+    @Slot()
+    def save_settings(self):
+        if not self.settings_dirty:
+            return
+        try:
+            self.store.save()
+        except OSError as exc:
+            self.on_error(f"No se pudieron guardar los ajustes. {exc}")
+        else:
+            self.settings_dirty = False
+
+    def change_startup(self, enabled):
+        try:
+            set_startup(enabled)
+        except OSError as exc:
+            self.startup.blockSignals(True)
+            self.startup.setChecked(not enabled)
+            self.startup.blockSignals(False)
+            self.on_error(str(exc))
+
+    def set_actions_enabled(self, enabled):
+        if enabled and (not self.available or not self.selected):
+            self.on_error("Identifica o selecciona las interfaces del mando en Diagnóstico.")
+            enabled = False
+        self.actions_enabled = enabled
+        self.presentation.enable_actions.blockSignals(True)
+        self.presentation.enable_actions.setChecked(enabled)
+        self.presentation.enable_actions.blockSignals(False)
+        self.reset_gestures()
+        if enabled and not self.monitoring:
+            self.monitoring = True
+            self.reconfigure()
+
+    def reset_gestures(self):
+        self.router.clear()
+        self.gesture_timer.stop()
+        self.recent_actions.clear()
+
+    def advance_gestures(self):
+        self.router.advance(monotonic())
+        if not self.router.pending:
+            self.gesture_timer.stop()
+
+    def run_action(self, action, event):
+        if not self.actions_enabled or self.learning is not None:
+            return
+        device = self.devices.get(event.device)
+        if device is None or event.device not in self.active_devices:
+            return
+        key = (group_id(device), action)
+        now = monotonic()
+        last = self.recent_actions.get(key)
+        if last is not None and last[0] != event.device and now - last[1] < 0.075:
+            return
+        self.recent_actions[key] = (event.device, now)
+        effects = self.effects
+        if action in {"next", "previous"}:
+            direction = 1 if action == "next" else -1
+            if not navigate(direction, self.store.current.navigation, event.virtual_key):
+                self.on_error("Windows no pudo aplicar la navegación con el foco o las teclas actuales.")
+        elif action in {"normal", "spotlight", "magnifier", "laser", "drawing"}:
+            effects.set_mode(action)
+        elif action in {"size_up", "size_down"}:
+            defaults = self.store.effects.as_json()
+            effects.resize_effect(1 if action == "size_up" else -1)
+            if defaults != self.store.effects.as_json():
+                self.settings_dirty = True
+                self.settings_timer.start()
+        elif action == "primary":
+            if effects.mode == "drawing" or effects.frozen:
+                effects.toggle_stroke()
+            elif effects.mode == "normal":
+                effects.set_mode("spotlight")
+            else:
+                effects.set_mode("normal")
+        else:
+            callbacks = {"cycle": effects.cycle, "clear": effects.clear, "freeze": effects.toggle_freeze,
+                         "timer": effects.toggle_timer, "timer_reset": effects.reset_timer,
+                         "undo": effects.undo, "redo": effects.redo}
+            callback = callbacks.get(action)
+            if callback:
+                callback()
+
+    def profile_name(self, prompt, initial=""):
+        name, accepted = QInputDialog.getText(self, prompt, "Nombre del perfil", text=initial)
+        if not accepted:
+            return None
+        name = name.strip()
+        if not name or len(name) > 80 or name in self.store.profiles:
+            self.on_error("Elige un nombre de perfil único de 1 a 80 caracteres.")
+            return None
+        return name
+
+    def install_profile(self, profile, replace_name=None):
+        old_profiles, old_active = self.store.profiles.copy(), self.store.active
+        if replace_name is not None:
+            self.store.profiles.pop(replace_name)
+        self.store.profiles[profile.name] = profile
+        self.store.active = profile.name
+        try:
+            self.store.save()
+        except OSError as exc:
+            self.store.profiles, self.store.active = old_profiles, old_active
+            self.on_error(str(exc))
+            return
+        self.cancel_learning()
+        self.reset_gestures()
+        self.profile_combo.blockSignals(True)
+        self.profile_combo.clear()
+        self.profile_combo.addItems(self.store.profiles)
+        self.profile_combo.setCurrentText(profile.name)
+        self.profile_combo.blockSignals(False)
+        self.update_profile()
+
+    def new_profile(self):
+        name = self.profile_name("Crear perfil")
+        if name:
+            self.install_profile(Profile(name))
+
+    def rename_profile(self):
+        old = self.store.current
+        name = self.profile_name("Renombrar perfil", old.name)
+        if name:
+            profile = deepcopy(old)
+            profile.name = name
+            self.install_profile(profile, old.name)
+
+    def duplicate_profile(self):
+        name = self.profile_name("Duplicar perfil", self.store.active + " (copia)")
+        if name:
+            profile = deepcopy(self.store.current)
+            profile.name = name
+            self.install_profile(profile)
+
+    def import_profile(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Importar perfil", "", "Perfil JSON (*.json)")
+        if not path:
+            return
+        try:
+            profile = Profile.from_json(json.loads(Path(path).read_text(encoding="utf-8-sig")))
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+            self.on_error(f"No se pudo importar el perfil. {exc}")
+            return
+        if profile.name in self.store.profiles:
+            name = self.profile_name("Guardar perfil importado con otro nombre", profile.name + " (importado)")
+            if not name:
+                return
+            profile.name = name
+        self.install_profile(profile)
+
+    def export_profile(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Exportar perfil", self.store.active + ".json",
+                                              "Perfil JSON (*.json)")
+        if not path:
+            return
+        try:
+            write_json(path, self.store.current.as_json())
+        except OSError as exc:
+            self.on_error(f"No se pudo exportar el perfil. {exc}")
+
+    def remove_binding(self):
+        item = self.bindings.currentItem()
+        if item is None:
+            return
+        key, gesture = item.data(ID_ROLE)
+        profile = deepcopy(self.store.current)
+        if gesture == "single":
+            profile.bindings.pop(tuple(key))
+        else:
+            profile.extra_bindings.pop((*key, gesture))
+        self.install_profile(profile)
+
+    def change_navigation(self):
+        profile = deepcopy(self.store.current)
+        profile.navigation = self.navigation_style.currentData()
+        self.install_profile(profile)
+        self.update_profile()
