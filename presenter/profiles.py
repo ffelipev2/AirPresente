@@ -2,10 +2,10 @@ import json
 import os
 from pathlib import Path
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 
 from .identification import RemoteIdentity
-from .effect_settings import EffectSettings
+from .effect_settings import EffectSettings, MODES
 from .gestures import GESTURES, MOMENTARY, MOMENTARY_EFFECTS
 
 
@@ -30,6 +30,22 @@ ACTIONS = {
 }
 BASE_PROFILES = ("PowerPoint", "Docencia y programación", "Navegación web",
                  "Presentación general", "Personalizado")
+
+
+@dataclass
+class Preferences:
+    actions_enabled: bool = False
+    direct_hid: bool = False
+    preview_mode: str = "spotlight"
+
+    @classmethod
+    def from_json(cls, data):
+        if not isinstance(data, dict):
+            return cls()
+        preview = data.get("preview_mode")
+        return cls(actions_enabled=data.get("actions_enabled") is True,
+                   direct_hid=data.get("direct_hid") is True,
+                   preview_mode=preview if isinstance(preview, str) and preview in MODES else "spotlight")
 
 
 @dataclass
@@ -114,6 +130,7 @@ class ProfileStore:
         self.active = "Presentación general"
         self.remotes = {}
         self.effects = EffectSettings()
+        self.preferences = Preferences()
         self.error = ""
         try:
             self.load()
@@ -154,6 +171,7 @@ class ProfileStore:
         self.profiles, self.active = profiles, data["active"]
         self.remotes = remotes
         self.effects = effects
+        self.preferences = Preferences.from_json(data.get("preferences"))
 
     def save(self):
         if self.error:
@@ -161,7 +179,8 @@ class ProfileStore:
         data = {"version": 1, "active": self.active, "custom_profiles": True,
                 "profiles": [profile.as_json() for profile in self.profiles.values()],
                 "remotes": [remote.as_json() for remote in self.remotes.values()],
-                "effects": self.effects.as_json()}
+                "effects": self.effects.as_json(),
+                "preferences": asdict(self.preferences)}
         write_json(self.path, data)
 
 

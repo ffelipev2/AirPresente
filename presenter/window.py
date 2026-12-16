@@ -30,7 +30,7 @@ ID_ROLE = Qt.ItemDataRole.UserRole
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, app, store, source):
+    def __init__(self, app, store, source, *, resume_preferences=True):
         super().__init__()
         self.app, self.store, self.source = app, store, source
         self.devices = {}
@@ -43,6 +43,7 @@ class MainWindow(QMainWindow):
         self.failures = ()
         self.learning = None
         self.actions_enabled = False
+        self.resume_actions = resume_preferences and self.store.preferences.actions_enabled
         self.recent_actions = {}
         self.settings_dirty = False
         self.exiting = False
@@ -133,16 +134,20 @@ class MainWindow(QMainWindow):
         view.details.clicked.connect(self.device_details)
         view.identify.clicked.connect(self.identify_remote)
         view.capture.clicked.connect(self.toggle_capture)
-        view.direct.toggled.connect(self.reconfigure)
+        view.direct.setChecked(self.store.preferences.direct_hid)
+        view.direct.toggled.connect(self.change_direct_hid)
         view.learn.clicked.connect(self.start_learning)
         view.clear.clicked.connect(lambda: view.log.setRowCount(0))
 
         self.remote = RemoteView(self.set_remote_function)
         self.remote.learn.clicked.connect(self.open_learning)
         self.remote.function.currentIndexChanged.connect(self.update_profile)
-        modes = PresentationView(self.effects, self.change_effect_setting)
+        modes = PresentationView(self.effects, self.change_effect_setting, self.store.preferences.preview_mode)
         self.presentation = modes
+        modes.enable_actions.setChecked(self.resume_actions)
+        modes.enable_actions.setToolTip("La activación se recupera al abrir AirPresente con un mando identificado.")
         modes.enable_actions.toggled.connect(self.set_actions_enabled)
+        modes.mode.currentIndexChanged.connect(self.save_preview_mode)
         modes.stop.clicked.connect(self.reset_gestures)
         profiles = Page("Perfiles", "Elige el perfil donde se guardarán los botones aprendidos.")
         self.profile_combo = QComboBox()
@@ -176,6 +181,8 @@ class MainWindow(QMainWindow):
         settings = Page("Ajustes generales", "Inicio, bandeja y detención de emergencia.")
         settings.layout.addWidget(label("Escape oculta los efectos activos y detiene la captura. "
                                          "También puedes detener el monitor desde el icono de la bandeja."))
+        settings.layout.addWidget(label("AirPresente guarda automáticamente el perfil, los botones, "
+                                         "los ajustes de efectos y las preferencias de conexión en este equipo."))
         self.startup = QCheckBox("Iniciar AirPresente en la bandeja al entrar en Windows")
         try:
             self.startup.setChecked(startup_enabled())
@@ -242,8 +249,10 @@ class MainWindow(QMainWindow):
         self.available = available
         if not available:
             self.monitoring = False
-            self.set_actions_enabled(False)
+            self.set_actions_enabled(False, remember=False)
             self.cancel_learning("Monitor detenido.")
+        elif self.try_resume_actions():
+            return
         self._update_status()
 
     @Slot(object)
@@ -260,6 +269,8 @@ class MainWindow(QMainWindow):
             if device.id in self.selected:
                 self.selected[device.id] = device
         self.render_inventory(known)
+        if self.try_resume_actions():
+            return
         if added and self.monitoring:
             self.reconfigure()
         else:
@@ -268,6 +279,15 @@ class MainWindow(QMainWindow):
     def is_remembered(self, device):
         remote = self.store.remotes.get((device.transport, group_id(device)))
         return remote is not None and remote.matches(device)
+
+    def try_resume_actions(self):
+        if (not self.resume_actions or not self.available
+                or not self.devices.keys() & self.selected.keys()
+                or not all(self.is_remembered(device) for device in self.selected.values())):
+            return False
+        self.resume_actions = False
+        self.set_actions_enabled(True, remember=False)
+        return True
 
     def render_inventory(self, known):
         tree = self.diagnostic.devices
@@ -302,27 +322,30 @@ class MainWindow(QMainWindow):
     def identify_remote(self):
         previous = self.monitoring
         previous_actions = self.actions_enabled
+        previous_resume = self.resume_actions
+        self.resume_actions = False
         if previous:
-            self.emergency_stop()
+            self.stop_presentation(remember=False)
         wizard = IdentificationWizard(self.source, self)
         accepted = wizard.exec() == QDialog.DialogCode.Accepted
         devices = wizard.result_devices
         wizard.deleteLater()
+        if accepted:
+            try:
+                self.remember_remote(devices)
+            except OSError as exc:
+                QMessageBox.warning(self, "No se pudo guardar el control", str(exc))
+                accepted = False
         if not accepted:
+            self.resume_actions = previous_resume
             if previous and self.available:
                 self.monitoring = True
-                self.set_actions_enabled(previous_actions)
+                self.set_actions_enabled(previous_actions, remember=False)
                 self.reconfigure()
+            else:
+                self.try_resume_actions()
             return
-        try:
-            self.remember_remote(devices)
-        except OSError as exc:
-            QMessageBox.warning(self, "No se pudo guardar el control", str(exc))
-            if previous and self.available:
-                self.monitoring = True
-                self.set_actions_enabled(previous_actions)
-                self.reconfigure()
-            return
+        self.set_actions_enabled(False)
         self.diagnostic.log.setRowCount(0)
         self.monitoring = False
         self.on_inventory(tuple(self.devices.values()))
@@ -366,7 +389,8 @@ class MainWindow(QMainWindow):
             self.selected.pop(identifier, None)
             if identifier not in self.devices:
                 self.diagnostic.devices.takeTopLevelItem(self.diagnostic.devices.indexOfTopLevelItem(item))
-        self.reconfigure()
+        if not self.try_resume_actions():
+            self.reconfigure()
 
     def device_details(self):
         item = self.diagnostic.devices.currentItem()
@@ -404,8 +428,11 @@ class MainWindow(QMainWindow):
         self._update_status()
 
     def emergency_stop(self):
+        self.stop_presentation(remember=True)
+
+    def stop_presentation(self, *, remember):
         self.effects.stop()
-        self.set_actions_enabled(False)
+        self.set_actions_enabled(False, remember=remember)
         if self.monitoring:
             self.monitoring = False
             self.reconfigure()
@@ -582,6 +609,19 @@ class MainWindow(QMainWindow):
         self.settings_timer.start()
         self.effects.refresh_visibility()
 
+    def change_direct_hid(self, enabled):
+        self.save_preference("direct_hid", enabled)
+        self.reconfigure()
+
+    def save_preview_mode(self):
+        self.save_preference("preview_mode", self.presentation.mode.currentData())
+
+    def save_preference(self, name, value):
+        if getattr(self.store.preferences, name) != value:
+            setattr(self.store.preferences, name, value)
+            self.settings_dirty = True
+            self.save_settings()
+
     @Slot()
     def save_settings(self):
         if not self.settings_dirty:
@@ -602,13 +642,16 @@ class MainWindow(QMainWindow):
             self.startup.blockSignals(False)
             self.on_error(str(exc))
 
-    def set_actions_enabled(self, enabled):
+    def set_actions_enabled(self, enabled, *, remember=True):
         if enabled and (not self.available or not self.selected):
             self.on_error("Identifica o selecciona las interfaces del mando en Diagnóstico.")
             enabled = False
+        if remember:
+            self.resume_actions = False
+            self.save_preference("actions_enabled", enabled)
         self.actions_enabled = enabled
         self.presentation.enable_actions.blockSignals(True)
-        self.presentation.enable_actions.setChecked(enabled)
+        self.presentation.enable_actions.setChecked(enabled or self.resume_actions)
         self.presentation.enable_actions.blockSignals(False)
         self.reset_gestures()
         if enabled and not self.monitoring:

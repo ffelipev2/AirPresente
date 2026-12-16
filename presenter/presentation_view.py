@@ -69,7 +69,7 @@ class EffectPreview(QWidget):
 
 
 class PresentationView(Page):
-    def __init__(self, effects, change_setting):
+    def __init__(self, effects, change_setting, preview_mode):
         super().__init__("Modos interactivos", "Mueve el puntero sobre la vista previa o muestra el efecto sobre el escritorio.")
         self.effects = effects
         self.settings = effects.settings
@@ -80,7 +80,7 @@ class PresentationView(Page):
         self.mode.setAccessibleName("Modo interactivo")
         for name, title in MODES.items():
             self.mode.addItem(title, name)
-        self.mode.setCurrentIndex(self.mode.findData("spotlight"))
+        self.mode.setCurrentIndex(self.mode.findData(preview_mode))
         self.live = button("Mostrar en pantalla", "primary")
         self.live.clicked.connect(lambda: self.effects.set_mode(self.mode.currentData()))
         self.stop = button("Ocultar efectos")
