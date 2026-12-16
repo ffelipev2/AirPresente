@@ -92,7 +92,9 @@ class GestureTests(unittest.TestCase):
             for gesture, action in self.actions.items():
                 store.current.bind(action, key, gesture)
             store.effects.spot_size = 560
+            store.effects.laser_on_air_mouse = True
             store.save()
             loaded = ProfileStore(path)
             self.assertEqual(loaded.current.actions_for(key), self.actions)
             self.assertEqual(loaded.effects.spot_size, 560)
+            self.assertTrue(loaded.effects.laser_on_air_mouse)
