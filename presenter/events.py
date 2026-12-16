@@ -17,6 +17,8 @@ class Device:
     usage: int
     vid: int | None = None
     pid: int | None = None
+    transport: str = ""
+    physical: str = ""
 
     @property
     def type_name(self):

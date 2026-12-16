@@ -122,6 +122,7 @@ def bind(library, name, result, *arguments):
 user32 = C.WinDLL("user32", use_last_error=True)
 kernel32 = C.WinDLL("kernel32", use_last_error=True)
 setupapi = C.WinDLL("setupapi", use_last_error=True)
+cfgmgr = C.WinDLL("cfgmgr32")
 hid = C.WinDLL("hid")
 
 module_handle = bind(kernel32, "GetModuleHandleW", W.HMODULE, W.LPCWSTR)
@@ -150,6 +151,8 @@ interface_detail = bind(setupapi, "SetupDiGetDeviceInterfaceDetailW", W.BOOL,
                         W.HANDLE, P, P, W.DWORD, P, P)
 device_property = bind(setupapi, "SetupDiGetDevicePropertyW", W.BOOL,
                        W.HANDLE, P, P, P, P, W.DWORD, P, W.DWORD)
+get_parent_node = bind(cfgmgr, "CM_Get_Parent", W.ULONG, P, W.DWORD, W.ULONG)
+get_instance_id = bind(cfgmgr, "CM_Get_Device_IDW", W.ULONG, W.DWORD, W.LPWSTR, W.ULONG, W.ULONG)
 
 max_usage_list = bind(hid, "HidP_MaxUsageListLength", W.ULONG, C.c_int, W.USHORT, P)
 get_usages = bind(hid, "HidP_GetUsagesEx", W.LONG, C.c_int, W.USHORT, P, P, P, P, W.ULONG)

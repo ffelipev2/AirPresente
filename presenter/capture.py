@@ -21,6 +21,7 @@ WM_INPUT = 0x00FF
 WM_TIMER = 0x0113
 WM_CONFIGURE = 0x8001
 WM_REFRESH = 0x8002
+WM_SNAPSHOT = 0x8003
 RID_INPUT = 0x10000003
 RID_HEADER = 0x10000005
 RIDEV_REMOVE = 0x0001
@@ -66,6 +67,7 @@ class HidParser:
 
 class Capture(QObject):
     inventory = Signal(object)
+    snapshot_ready = Signal(int, object)
     events = Signal(int, object, int)
     status = Signal(int, object, object)
     error = Signal(str)
@@ -97,6 +99,10 @@ class Capture(QObject):
     def refresh(self):
         if self._hwnd:
             api.post_message(self._hwnd, WM_REFRESH, 0, 0)
+
+    def snapshot(self, request):
+        if self._hwnd:
+            api.post_message(self._hwnd, WM_SNAPSHOT, request, 0)
 
     def close(self):
         self._stopping.set()
@@ -167,6 +173,10 @@ class Capture(QObject):
                 return 0
             elif message == WM_CONFIGURE:
                 self._apply_configuration()
+                return 0
+            elif message == WM_SNAPSHOT:
+                self._refresh()
+                self.snapshot_ready.emit(wparam, tuple(self._devices.values()))
                 return 0
             elif message == WM_TIMER and wparam == 2:
                 self._read_direct()

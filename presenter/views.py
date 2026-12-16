@@ -109,13 +109,15 @@ class Page(QWidget):
 
 class DiagnosticView(Page):
     def __init__(self):
-        super().__init__("Diagnóstico HID", "Marca solo las interfaces del control que vas a probar.")
+        super().__init__("Diagnóstico HID", "Identifica el control por USB o Bluetooth, o selecciona sus interfaces manualmente.")
         row = QHBoxLayout()
         self.refresh = button("Actualizar")
         self.details = button("Ver interfaz")
+        self.identify = button("Identificar control")
         self.capture = button("Iniciar monitor", "primary")
         row.addWidget(self.refresh)
         row.addWidget(self.details)
+        row.addWidget(self.identify)
         row.addStretch()
         row.addWidget(self.capture)
         self.layout.addLayout(row)
@@ -129,7 +131,7 @@ class DiagnosticView(Page):
         self.devices.setRootIsDecorated(False)
         self.devices.setUniformRowHeights(True)
         self.devices.setAlternatingRowColors(True)
-        self.devices.setHeaderLabels(("Interfaz", "Tipo", "ID", "Grupo / colección", "Estado"))
+        self.devices.setHeaderLabels(("Interfaz", "Tipo", "ID", "VID:PID", "Grupo / colección", "Estado"))
         header = self.devices.header()
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)

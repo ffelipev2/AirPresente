@@ -3,13 +3,15 @@ from time import monotonic
 from PySide6.QtCore import QTime, QTimer, Qt, Slot
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
-    QButtonGroup, QFrame, QHBoxLayout, QMainWindow, QMenu, QMessageBox,
+    QButtonGroup, QDialog, QFrame, QHBoxLayout, QMainWindow, QMenu, QMessageBox,
     QStackedWidget, QSystemTrayIcon, QTableWidgetItem, QTreeWidgetItem,
     QVBoxLayout, QWidget, QComboBox,
 )
 
+from .identification import RemoteIdentity, RemoteInterface, TRANSPORTS, group_id, hex_id
 from .profiles import ACTIONS
 from .views import DiagnosticView, LocalTest, Page, RemoteView, app_icon, button, label, panel
+from .wizard import IdentificationWizard
 
 
 TYPE_NAMES = {"key": "Teclado", "mouse": "Ratón", "wheel": "Rueda",
@@ -26,6 +28,7 @@ class MainWindow(QMainWindow):
         self.app, self.store, self.source = app, store, source
         self.devices = {}
         self.selected = {}
+        self.excluded_known = set()
         self.available = False
         self.monitoring = False
         self.epoch = 0
@@ -107,6 +110,7 @@ class MainWindow(QMainWindow):
         view.devices.itemChanged.connect(self.on_check)
         view.refresh.clicked.connect(self.source.refresh)
         view.details.clicked.connect(self.device_details)
+        view.identify.clicked.connect(self.identify_remote)
         view.capture.clicked.connect(self.toggle_capture)
         view.direct.toggled.connect(self.reconfigure)
         view.learn.clicked.connect(self.start_learning)
@@ -195,40 +199,117 @@ class MainWindow(QMainWindow):
     @Slot(object)
     def on_inventory(self, inventory):
         self.devices = {device.id: device for device in inventory}
-        for identifier in self.selected.keys() & self.devices.keys():
-            self.selected[identifier] = self.devices[identifier]
+        added = False
+        known = {}
+        for device in inventory:
+            if self.is_remembered(device):
+                known[device.id] = device
+                if device.id not in self.selected and device.id not in self.excluded_known:
+                    self.selected[device.id] = device
+                    added = True
+            if device.id in self.selected:
+                self.selected[device.id] = device
+        self.render_inventory(known)
+        if added and self.monitoring:
+            self.reconfigure()
+        else:
+            self._update_status()
+
+    def is_remembered(self, device):
+        remote = self.store.remotes.get((device.transport, group_id(device)))
+        return remote is not None and remote.matches(device)
+
+    def render_inventory(self, known):
         tree = self.diagnostic.devices
         highlighted = tree.currentItem()
         identifier = highlighted.data(0, ID_ROLE) if highlighted else None
         tree.blockSignals(True)
         tree.clear()
-        entries = list(inventory) + [device for key, device in self.selected.items() if key not in self.devices]
+        entries = list(self.devices.values()) + [
+            device for key, device in self.selected.items() if key not in self.devices
+        ]
         for device in entries:
             connected = device.id in self.devices
-            group = device.container[:8] if device.container and not device.container.startswith("00000000-0000-0000-ffff") else "—"
+            identity = group_id(device)
+            namespace, _, group = identity.partition(":")
+            group_text = group[:8] if namespace != "interface" else "—"
+            state = "Desconectada"
+            if connected:
+                state = "Reconocida" if device.id in known else "Conectada"
             item = QTreeWidgetItem((
-                device.name, device.type_name, device.id[:8],
-                f"{group} · {device.page:04X}:{device.usage:04X}",
-                "Conectada" if connected else "Desconectada",
+                device.name, device.type_name, device.id[:8], f"{hex_id(device.vid)}:{hex_id(device.pid)}",
+                f"{group_text} · {device.page:04X}:{device.usage:04X}", state,
             ))
             item.setData(0, ID_ROLE, device.id)
-            item.setToolTip(3, device.container or "Sin identificador de contenedor")
+            item.setToolTip(2, device.id)
+            item.setToolTip(4, f"{TRANSPORTS.get(device.transport, 'Transporte sin identificar')} · {identity}")
             item.setCheckState(0, Qt.CheckState.Checked if device.id in self.selected else Qt.CheckState.Unchecked)
             tree.addTopLevelItem(item)
             if device.id == identifier:
                 tree.setCurrentItem(item)
         tree.blockSignals(False)
-        self._update_status()
+
+    def identify_remote(self):
+        previous = self.monitoring
+        if previous:
+            self.emergency_stop()
+        wizard = IdentificationWizard(self.source, self)
+        accepted = wizard.exec() == QDialog.DialogCode.Accepted
+        devices = wizard.result_devices
+        wizard.deleteLater()
+        if not accepted:
+            if previous and self.available:
+                self.monitoring = True
+                self.reconfigure()
+            return
+        try:
+            self.remember_remote(devices)
+        except OSError as exc:
+            QMessageBox.warning(self, "No se pudo guardar el control", str(exc))
+            if previous and self.available:
+                self.monitoring = True
+                self.reconfigure()
+            return
+        self.diagnostic.log.setRowCount(0)
+        self.monitoring = False
+        self.on_inventory(tuple(self.devices.values()))
+        self.monitoring = self.available
+        self.reconfigure()
+        self.diagnostic.learning_status.setText(
+            "Pulsa los botones físicos uno a uno. Para guardar una asignación, elige una función "
+            "y pulsa «Aprender botón» antes de presionarlo."
+        )
+
+    def remember_remote(self, devices):
+        first = devices[0]
+        remote = RemoteIdentity(first.transport, group_id(first),
+                                tuple(RemoteInterface.from_device(device) for device in devices))
+        key = (remote.transport, remote.group)
+        old = self.store.remotes.get(key)
+        self.store.remotes[key] = remote
+        try:
+            self.store.save()
+        except OSError:
+            if old is None:
+                self.store.remotes.pop(key)
+            else:
+                self.store.remotes[key] = old
+            raise
+        self.selected = {device.id: device for device in devices}
+        self.excluded_known.update(device.id for device in self.devices.values() if self.is_remembered(device))
+        self.excluded_known.difference_update(self.selected)
 
     def on_check(self, item, column):
         if column != 0:
             return
         identifier = item.data(0, ID_ROLE)
         if item.checkState(0) == Qt.CheckState.Checked:
+            self.excluded_known.discard(identifier)
             device = self.devices.get(identifier) or self.selected.get(identifier)
             if device is not None:
                 self.selected[identifier] = device
         else:
+            self.excluded_known.add(identifier)
             self.selected.pop(identifier, None)
             if identifier not in self.devices:
                 self.diagnostic.devices.takeTopLevelItem(self.diagnostic.devices.indexOfTopLevelItem(item))
@@ -244,9 +325,12 @@ class MainWindow(QMainWindow):
         message.setWindowTitle("Detalles de interfaz")
         message.setTextFormat(Qt.TextFormat.PlainText)
         message.setText(device.name)
-        identity = f"\nVID/PID  {device.vid:04X}/{device.pid:04X}" if device.vid is not None else ""
         message.setInformativeText(f"ID  {device.id}\nContenedor  {device.container or '—'}"
-                                   f"{identity}\n\n{device.path}")
+                                   f"\nGrupo  {group_id(device)}"
+                                   f"\nTransporte  {TRANSPORTS.get(device.transport, '—')}"
+                                   f"\nVID/PID  {hex_id(device.vid)}/{hex_id(device.pid)}"
+                                   f"\nUsage Page / Usage  {device.page:04X}/{device.usage:04X}"
+                                   f"\n\n{device.path}")
         message.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         message.exec()
 
@@ -301,6 +385,7 @@ class MainWindow(QMainWindow):
         view.status.setText(detail)
         view.status.setToolTip("\n".join(self.failures))
         view.capture.setEnabled(self.available and (selected > 0 or self.monitoring))
+        view.identify.setEnabled(self.available)
         view.capture.setText("Detener monitor" if self.monitoring else "Iniciar monitor")
         view.learn.setEnabled(bool(active))
         self.tray_stop.setEnabled(self.monitoring)
@@ -341,6 +426,7 @@ class MainWindow(QMainWindow):
     def on_events(self, epoch, events, dropped):
         if not self.monitoring or epoch != self.epoch:
             return
+        events = tuple(event for event in events if event.device in self.selected)
         log = self.diagnostic.log
         scroll = log.verticalScrollBar()
         follow = scroll.value() == scroll.maximum()

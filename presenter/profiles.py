@@ -4,6 +4,8 @@ from pathlib import Path
 import tempfile
 from dataclasses import dataclass, field
 
+from .identification import RemoteIdentity
+
 
 ACTIONS = {
     "previous": "Diapositiva anterior",
@@ -73,6 +75,7 @@ class ProfileStore:
         self.path = Path(path)
         self.profiles = {name: Profile(name) for name in BASE_PROFILES}
         self.active = "Presentación general"
+        self.remotes = {}
         self.error = ""
         try:
             self.load()
@@ -100,14 +103,20 @@ class ProfileStore:
             profiles.setdefault(name, Profile(name))
         if data["active"] not in profiles:
             raise ValueError("Perfil activo inválido.")
+        remotes = {}
+        for remote_data in data.get("remotes", []):
+            remote = RemoteIdentity.from_json(remote_data)
+            remotes[remote.transport, remote.group] = remote
         self.profiles, self.active = profiles, data["active"]
+        self.remotes = remotes
 
     def save(self):
         if self.error:
             raise OSError(self.error)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         data = {"version": 1, "active": self.active,
-                "profiles": [profile.as_json() for profile in self.profiles.values()]}
+                "profiles": [profile.as_json() for profile in self.profiles.values()],
+                "remotes": [remote.as_json() for remote in self.remotes.values()]}
         temporary = None
         try:
             with tempfile.NamedTemporaryFile(
