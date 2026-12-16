@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
     QStackedWidget, QSystemTrayIcon, QTableWidgetItem, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from .gestures import GESTURES, GestureRouter
+from .gestures import GESTURES, MOMENTARY, GestureRouter
 from .identification import RemoteIdentity, RemoteInterface, TRANSPORTS, group_id, hex_id
 from .overlay import Effects
 from .presentation_view import PresentationView
@@ -49,7 +49,7 @@ class MainWindow(QMainWindow):
         self.effects = Effects(app, store.effects, self)
         self.effects.escape_pressed.connect(self.emergency_stop)
         self.effects.error.connect(self.on_error)
-        self.router = GestureRouter(self.run_action)
+        self.router = GestureRouter(self.run_action, self.effects.set_momentary_mode)
         self.gesture_timer = QTimer(self, interval=25)
         self.gesture_timer.timeout.connect(self.advance_gestures)
         self.settings_timer = QTimer(self, singleShot=True, interval=400)
@@ -143,6 +143,7 @@ class MainWindow(QMainWindow):
         modes = PresentationView(self.effects, self.change_effect_setting)
         self.presentation = modes
         modes.enable_actions.toggled.connect(self.set_actions_enabled)
+        modes.stop.clicked.connect(self.reset_gestures)
         profiles = Page("Perfiles", "Elige el perfil donde se guardarán los botones aprendidos.")
         self.profile_combo = QComboBox()
         self.profile_combo.setAccessibleName("Perfil activo")
@@ -512,6 +513,7 @@ class MainWindow(QMainWindow):
         if follow:
             log.scrollToBottom()
         if dropped:
+            self.reset_gestures()
             self.statusBar().showMessage(f"{dropped} eventos omitidos por carga del monitor.", 5000)
         if self.learning is not None:
             action, gesture, profile, started = self.learning
@@ -536,7 +538,8 @@ class MainWindow(QMainWindow):
             target.bindings, target.extra_bindings = old
             self.cancel_learning(f"No se pudo guardar la asignación. {exc}")
         else:
-            self.cancel_learning(f"Guardado en «{profile}» · {event.device[:8]} · {event.code}")
+            suffix = " · Mantén pulsado para mostrar y suelta para ocultar." if gesture == MOMENTARY else ""
+            self.cancel_learning(f"Guardado en «{profile}» · {event.device[:8]} · {event.code}{suffix}")
             self.update_profile()
 
     def select_profile(self, name):

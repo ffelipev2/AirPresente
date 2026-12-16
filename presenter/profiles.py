@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 from .identification import RemoteIdentity
 from .effect_settings import EffectSettings
-from .gestures import GESTURES
+from .gestures import GESTURES, MOMENTARY, MOMENTARY_EFFECTS
 
 
 ACTIONS = {
@@ -47,6 +47,12 @@ class Profile:
         device, kind, code = signature
         if not device or kind not in {"key", "mouse", "hid"} or not code:
             raise ValueError("Evento incompatible con el aprendizaje.")
+        if gesture == MOMENTARY and action not in MOMENTARY_EFFECTS:
+            raise ValueError("Este gesto está disponible para Spotlight, lupa y puntero láser.")
+        self.extra_bindings.pop((*signature, MOMENTARY), None)
+        if gesture == MOMENTARY:
+            self.bindings.pop(signature, None)
+            self.extra_bindings = {key: value for key, value in self.extra_bindings.items() if key[:3] != signature}
         # A function can have one button per interface and can coexist across transports.
         if gesture == "single":
             self.bindings = {key: value for key, value in self.bindings.items()
@@ -61,7 +67,7 @@ class Profile:
         actions = {}
         if signature in self.bindings:
             actions["single"] = self.bindings[signature]
-        for gesture in ("double", "hold"):
+        for gesture in ("double", "hold", MOMENTARY):
             value = self.extra_bindings.get((*signature, gesture))
             if value is not None:
                 actions[gesture] = value

@@ -181,7 +181,9 @@ class Effects(QObject):
     def __init__(self, app, settings, parent=None):
         super().__init__(parent)
         self.app, self.settings = app, settings
+        self.base_mode = "normal"
         self.mode = "normal"
+        self.momentary_mode = None
         self.surfaces = {}
         self.physical = {}
         self.frozen = {}
@@ -226,6 +228,19 @@ class Effects(QObject):
     def set_mode(self, mode):
         if mode not in MODES:
             return
+        self.base_mode = mode
+        self.update_mode()
+
+    def set_momentary_mode(self, mode):
+        if mode == self.momentary_mode:
+            return
+        if self.momentary_mode is None and mode == self.base_mode:
+            self.base_mode = "normal"
+        self.momentary_mode = mode
+        self.update_mode()
+
+    def update_mode(self):
+        mode = self.momentary_mode or self.base_mode
         if self.mode == "drawing" and mode != "drawing":
             self.end_stroke()
         if mode == "drawing":
@@ -241,7 +256,7 @@ class Effects(QObject):
 
     def cycle(self):
         choices = tuple(MODES)
-        self.set_mode(choices[(choices.index(self.mode) + 1) % len(choices)])
+        self.set_mode(choices[(choices.index(self.base_mode) + 1) % len(choices)])
 
     def resize_effect(self, direction):
         fields = {"spotlight": ("spot_size", 24), "magnifier": ("lens_size", 24),
@@ -337,7 +352,9 @@ class Effects(QObject):
 
     def stop(self):
         self.end_stroke()
+        self.base_mode = "normal"
         self.mode = "normal"
+        self.momentary_mode = None
         self.show_ink = False
         self.trail.clear()
         self.lens_snapshot.clear()

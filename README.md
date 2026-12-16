@@ -38,6 +38,12 @@ Si Windows conserva las interfaces Bluetooth al apagar el mando, puedes quitar e
 
 Los perfiles se pueden crear, renombrar, duplicar, importar y exportar desde **Perfiles**. Elige entre navegación por páginas e historial del navegador. En **Ajustes generales** puedes habilitar el inicio en la bandeja al iniciar sesión en Windows. La configuración y los perfiles quedan en este equipo.
 
+### Mostrar un efecto mientras mantienes un botón pulsado
+
+En **Diagnóstico**, elige **Modo Spotlight**, **Modo lupa** o **Modo láser**. Selecciona el gesto **Mientras mantienes pulsado**, pulsa **Aprender botón** y presiona el botón del mando. En **Modos interactivos**, activa **Activar acciones del mando**. El efecto aparece desde que presionas y se quita al soltar. Si había otro modo activo, este vuelve al soltar el botón.
+
+Para usar el botón del Air Mouse, comprueba en el monitor que genera eventos de **Pulsación** y **Liberación**. Si solo habilita el giroscopio internamente, elige otro botón que entregue ambos eventos. La activación del movimiento del puntero sigue dependiendo del modo Air Mouse del mando.
+
 ## Pruebas y compilación
 
 ```powershell

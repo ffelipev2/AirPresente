@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (
 )
 
 from .profiles import ACTIONS
-from .gestures import GESTURES
+from .gestures import GESTURES, MOMENTARY, MOMENTARY_EFFECTS
 
 
 THEME = """
@@ -163,17 +163,30 @@ class DiagnosticView(Page):
             self.function.addItem(title, key)
         self.gesture = QComboBox()
         self.gesture.setAccessibleName("Gesto para aprender")
+        self.gesture.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.gesture.setMinimumContentsLength(13)
         for key, title in GESTURES.items():
             self.gesture.addItem(title, key)
+        self.function.currentIndexChanged.connect(self.update_gestures)
+        self.update_gestures()
         self.learn = button("Aprender botón")
         self.clear = button("Limpiar eventos")
         learning.addWidget(self.function, 1)
-        learning.addWidget(self.gesture)
+        learning.addWidget(self.gesture, 1)
         learning.addWidget(self.learn)
         learning.addWidget(self.clear)
         self.layout.addLayout(learning)
         self.learning_status = label("El aprendizaje guarda la asignación en el perfil activo.")
         self.layout.addWidget(self.learning_status)
+
+    def update_gestures(self):
+        index = self.gesture.findData(MOMENTARY)
+        available = self.function.currentData() in MOMENTARY_EFFECTS
+        item = self.gesture.model().item(index)
+        item.setEnabled(available)
+        item.setToolTip("Sustituye otros gestos de este botón. El efecto se oculta al soltarlo.")
+        if not available and self.gesture.currentIndex() == index:
+            self.gesture.setCurrentIndex(self.gesture.findData("single"))
 
 
 REMOTE_ROWS = (
