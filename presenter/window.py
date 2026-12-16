@@ -26,7 +26,6 @@ TYPE_NAMES = {"key": "Teclado", "mouse": "Ratón", "wheel": "Rueda",
 STATE_NAMES = {"press": "Pulsación", "release": "Liberación", "repeat": "Repetición",
                "change": "Cambio", "report": "Informe"}
 EVENT_LIMIT = 600
-MOTION_LASER_IDLE_MS = 350
 ID_ROLE = Qt.ItemDataRole.UserRole
 
 
@@ -53,8 +52,6 @@ class MainWindow(QMainWindow):
         self.router = GestureRouter(self.run_action, self.effects.set_momentary_mode)
         self.gesture_timer = QTimer(self, interval=25)
         self.gesture_timer.timeout.connect(self.advance_gestures)
-        self.motion_laser_timer = QTimer(self, singleShot=True)
-        self.motion_laser_timer.timeout.connect(self.stop_motion_laser)
         self.settings_timer = QTimer(self, singleShot=True, interval=400)
         self.settings_timer.timeout.connect(self.save_settings)
         self.setWindowTitle("G20 Interactive Presenter")
@@ -530,28 +527,6 @@ class MainWindow(QMainWindow):
                     self.router.feed(event, self.store.current.actions_for(event.signature))
             if self.router.pending and not self.gesture_timer.isActive():
                 self.gesture_timer.start()
-            self.show_laser_for_motion(events)
-
-    def show_laser_for_motion(self, events):
-        if (not self.store.effects.laser_on_air_mouse or self.effects.base_mode != "normal"
-                or self.effects.momentary_mode is not None):
-            return
-        now = monotonic()
-        for event in reversed(events):
-            if event.kind != "motion" or event.device not in self.active_devices:
-                continue
-            device = self.devices.get(event.device)
-            if device is None or not self.is_remembered(device):
-                continue
-            remaining = MOTION_LASER_IDLE_MS - round((now - event.received) * 1000)
-            if remaining > 0:
-                self.effects.set_motion_laser(True)
-                self.motion_laser_timer.start(remaining)
-            break
-
-    def stop_motion_laser(self):
-        self.motion_laser_timer.stop()
-        self.effects.set_motion_laser(False)
 
     def save_binding(self, action, profile, event, gesture="single"):
         target = self.store.profiles[profile]
@@ -603,8 +578,6 @@ class MainWindow(QMainWindow):
 
     def change_effect_setting(self, name, value):
         setattr(self.store.effects, name, value)
-        if name == "laser_on_air_mouse" and not value:
-            self.stop_motion_laser()
         self.settings_dirty = True
         self.settings_timer.start()
         self.effects.refresh_visibility()
@@ -645,7 +618,6 @@ class MainWindow(QMainWindow):
     def reset_gestures(self):
         self.router.clear()
         self.gesture_timer.stop()
-        self.stop_motion_laser()
         self.recent_actions.clear()
 
     def advance_gestures(self):

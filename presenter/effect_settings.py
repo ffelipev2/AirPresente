@@ -31,7 +31,6 @@ class EffectSettings:
     laser_color: str = "#ff5468"
     laser_size: int = 17
     laser_trail: int = 460
-    laser_on_air_mouse: bool = False
     ink_color: str = "#65dcff"
     ink_width: int = 5
     ink_opacity: int = 92
@@ -55,9 +54,6 @@ class EffectSettings:
                 if type(value) is not int:
                     continue
                 value = max(low, min(high, value))
-            elif name == "laser_on_air_mouse":
-                if type(value) is not bool:
-                    continue
             elif name == "ink_shape":
                 if not isinstance(value, str) or value not in SHAPES:
                     continue

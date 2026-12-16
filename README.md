@@ -42,9 +42,7 @@ Los perfiles se pueden crear, renombrar, duplicar, importar y exportar desde **P
 
 En **Diagnóstico**, elige **Modo Spotlight**, **Modo lupa** o **Modo láser**. Selecciona el gesto **Mientras mantienes pulsado**, pulsa **Aprender botón** y presiona el botón del mando. En **Modos interactivos**, activa **Activar acciones del mando**. El efecto aparece desde que presionas y se quita al soltar. Si había otro modo activo, este vuelve al soltar el botón.
 
-Para usar el botón del Air Mouse, comprueba en el monitor que genera eventos de **Pulsación** y **Liberación**. Algunos receptores solo informan del movimiento cuando el mando habilita el giroscopio.
-
-Si recibes solo movimiento, activa **Mostrar láser al mover el Air Mouse** en **Modos interactivos** y deja el modo en **Normal**. Con las acciones del mando activadas, basta con habilitar Air Mouse desde el mando y moverlo. El láser sigue el puntero y se oculta después de 350 ms sin movimiento. Solo responde al movimiento del mando identificado con el asistente de Diagnóstico.
+Para usar el botón del Air Mouse, comprueba en el monitor que genera eventos de **Pulsación** y **Liberación**. Si solo habilita el giroscopio internamente, elige otro botón que entregue ambos eventos. La activación del movimiento del puntero sigue dependiendo del modo Air Mouse del mando.
 
 ## Pruebas y compilación
 

@@ -22,8 +22,6 @@ El diagnóstico muestra todas las transiciones capturadas. **Activar acciones de
 
 Para Spotlight, lupa y láser, el gesto **Mientras mantienes pulsado** muestra el efecto de inmediato y lo quita en la liberación de la misma interfaz y botón. Sustituye cualquier otro gesto asignado a ese botón en el perfil activo. Escape, detener la captura o desconectar la interfaz cancelan el efecto si falta la liberación.
 
-**Mostrar láser al mover el Air Mouse** permite usar el mismo control físico aun cuando el receptor solo entrega movimiento. En modo Normal y con acciones activas, los informes de movimiento de las interfaces confirmadas muestran el láser hasta que pasan 350 ms sin movimiento. Los botones asignados a efectos y los modos seleccionados manualmente tienen prioridad.
-
 Las teclas físicas siguen llegando a la aplicación en primer plano. Raw Input no ofrece supresión selectiva del dispositivo en las demás aplicaciones. La navegación reconoce códigos que ya corresponden a la dirección solicitada en el perfil de diapositivas y evita repetirlos. Con otras teclas originales, el programa de destino puede recibir ambas entradas. Windows puede impedir que un proceso normal envíe teclas a aplicaciones elevadas. [Flags de RAWINPUTDEVICE](https://learn.microsoft.com/windows/win32/api/winuser/ns-winuser-rawinputdevice) · [SendInput](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-sendinput)
 
 ## Superposiciones

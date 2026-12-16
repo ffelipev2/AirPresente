@@ -184,7 +184,6 @@ class Effects(QObject):
         self.base_mode = "normal"
         self.mode = "normal"
         self.momentary_mode = None
-        self.motion_laser = False
         self.surfaces = {}
         self.physical = {}
         self.frozen = {}
@@ -229,7 +228,6 @@ class Effects(QObject):
     def set_mode(self, mode):
         if mode not in MODES:
             return
-        self.motion_laser = False
         self.base_mode = mode
         self.update_mode()
 
@@ -238,18 +236,11 @@ class Effects(QObject):
             return
         if self.momentary_mode is None and mode == self.base_mode:
             self.base_mode = "normal"
-        if mode is not None:
-            self.motion_laser = False
         self.momentary_mode = mode
         self.update_mode()
 
-    def set_motion_laser(self, visible):
-        if visible != self.motion_laser:
-            self.motion_laser = visible
-            self.update_mode()
-
     def update_mode(self):
-        mode = self.momentary_mode or ("laser" if self.motion_laser else self.base_mode)
+        mode = self.momentary_mode or self.base_mode
         if self.mode == "drawing" and mode != "drawing":
             self.end_stroke()
         if mode == "drawing":
@@ -364,7 +355,6 @@ class Effects(QObject):
         self.base_mode = "normal"
         self.mode = "normal"
         self.momentary_mode = None
-        self.motion_laser = False
         self.show_ink = False
         self.trail.clear()
         self.lens_snapshot.clear()
